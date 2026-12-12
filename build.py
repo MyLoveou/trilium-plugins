@@ -1,0 +1,130 @@
+"""Pack the plugin sources in src/ into Trilium-importable zip archives.
+
+Each archive mirrors what Trilium's own export produces, which its importer
+walks path-segment by path-segment (function `P()` in `zipImportService`):
+
+    !!!meta.json
+    <Container>/                    <- directory entry: creates the container note
+    <Container>/<file>              <- one file per note that has content
+
+Directory entries are not cosmetic: `ct()` (the directory branch of the
+importer) is the only thing that creates the container note. Without them the
+children's parent id points at a note that was never created, and Trilium fails
+with "Parent note 'xxx' was not found."
+
+Usage:
+    python build.py            # writes dist/*.zip
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import zipfile
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(ROOT, "src")
+DIST = os.path.join(ROOT, "dist")
+APP_VERSION = "0.108.0"
+
+
+def note_id(seed: int) -> str:
+    """Deterministic 12-char ID shaped like Trilium's own."""
+    alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    x = seed
+    out = []
+    for _ in range(12):
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        out.append(alphabet[x % len(alphabet)])
+    return "".join(out)
+
+
+def label(name: str, value: str, position: int) -> dict:
+    return {"type": "label", "name": name, "value": value, "isInheritable": False, "position": position}
+
+
+def relation(name: str, value: str, position: int) -> dict:
+    return {"type": "relation", "name": name, "value": value, "isInheritable": False, "position": position}
+
+
+def note(note_id_value, title, note_type, mime, attributes, children,
+         note_position=10, data_file_name=None, dir_file_name=None, fmt=None, is_expanded=False) -> dict:
+    return {
+        "isClone": False,
+        "noteId": note_id_value,
+        "notePath": ["root", note_id_value],
+        "title": title,
+        "notePosition": note_position,
+        "prefix": None,
+        "isExpanded": is_expanded,
+        "type": note_type,
+        "mime": mime,
+        "attributes": attributes,
+        "format": fmt,
+        "dirFileName": dir_file_name,
+        "dataFileName": data_file_name,
+        "attachments": [],
+        "children": children,
+    }
+
+
+def archive(name: str, container: dict, files: dict[str, str]) -> None:
+    """Assemble one zip: meta + directory entry + one entry per file note."""
+    os.makedirs(DIST, exist_ok=True)
+    out = os.path.join(DIST, name)
+    meta = {"formatVersion": 2, "appVersion": APP_VERSION, "files": [container]}
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("!!!meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+        zf.writestr(container["dirFileName"] + "/", "")
+        for path, content in files.items():
+            zf.writestr(path, content)
+    print(f"{out}  ({os.path.getsize(out) // 1024} KB)")
+
+
+def read(*parts: str) -> str:
+    return open(os.path.join(SRC, *parts), encoding="utf-8").read()
+
+
+def build_inline_tags() -> None:
+    container = note(
+        "root", "Inline Tags", "book", None, [], [
+            note(note_id(41), "inline-tags.js", "code", "application/javascript",
+                 [label("run", "frontendStartup", 10)], [], data_file_name="inline-tags.js"),
+        ],
+        dir_file_name="Inline Tags", is_expanded=True,
+    )
+    archive("inline-tags-plugin.zip", container,
+            {"Inline Tags/inline-tags.js": read("inline-tags", "inline-tags.js")})
+
+
+def build_draft() -> None:
+    container = note(
+        "root", "Draft Scratchpad", "book", None, [], [
+            note(note_id(51), "draft.js", "code", "application/javascript;env=frontend",
+                 [label("widget", "", 10)], [], data_file_name="draft.js"),
+        ],
+        dir_file_name="Draft Scratchpad", is_expanded=True,
+    )
+    archive("draft-plugin.zip", container,
+            {"Draft Scratchpad/draft.js": read("draft", "draft.js")})
+
+
+def build_draft_summary() -> None:
+    html_note_id = note_id(62)
+    container = note(
+        "root", "Draft Summary", "book", None, [], [
+            note(note_id(61), "草稿汇总", "render", None,
+                 [relation("renderNote", html_note_id, 10)], []),
+            note(html_note_id, "draft-summary.html", "code", "text/html", [],
+                 [], data_file_name="draft-summary.html"),
+        ],
+        dir_file_name="Draft Summary", is_expanded=True,
+    )
+    archive("draft-summary-plugin.zip", container,
+            {"Draft Summary/draft-summary.html": read("draft-summary", "draft-summary.html")})
+
+
+if __name__ == "__main__":
+    build_inline_tags()
+    build_draft()
+    build_draft_summary()
