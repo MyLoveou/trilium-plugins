@@ -68,14 +68,21 @@ def note(note_id_value, title, note_type, mime, attributes, children,
     }
 
 
-def archive(name: str, container: dict, files: dict[str, str]) -> None:
-    """Assemble one zip: meta + directory entry + one entry per file note."""
+def archive(name: str, container: dict, files: dict[str, str], dirs: list[str] | None = None) -> None:
+    """Assemble one zip: meta + directory entries + one entry per file note.
+
+    `dirs` defaults to the single top-level container directory; pass the full
+    list when notes are nested (a note that owns children needs its own entry).
+    """
     os.makedirs(DIST, exist_ok=True)
     out = os.path.join(DIST, name)
     meta = {"formatVersion": 2, "appVersion": APP_VERSION, "files": [container]}
+    if dirs is None:
+        dirs = [container["dirFileName"] + "/"]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("!!!meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
-        zf.writestr(container["dirFileName"] + "/", "")
+        for d in dirs:
+            zf.writestr(d, "")
         for path, content in files.items():
             zf.writestr(path, content)
     print(f"{out}  ({os.path.getsize(out) // 1024} KB)")
@@ -110,18 +117,43 @@ def build_draft() -> None:
 
 
 def build_draft_summary() -> None:
-    html_note_id = note_id(62)
+    """render 笔记 → html 模板笔记 → js/css 子笔记。
+
+    Trilium 的渲染笔记约定：`~renderNote` 指向模板笔记，模板笔记下名为
+    `js` / `css` 的子笔记会被自动注入到 HTML 里。所以这条链必须保持三层，
+    拍平成兄弟节点脚本不会执行。
+    """
+    html_id = note_id(62)
+    js_id = note_id(63)
+    css_id = note_id(64)
     container = note(
         "root", "Draft Summary", "book", None, [], [
             note(note_id(61), "草稿汇总", "render", None,
-                 [relation("renderNote", html_note_id, 10)], []),
-            note(html_note_id, "draft-summary.html", "code", "text/html", [],
-                 [], data_file_name="draft-summary.html"),
+                 [relation("renderNote", html_id, 10)], [
+                     note(html_id, "html", "code", "text/html", [], [
+                         note(js_id, "js", "code", "application/javascript;env=frontend",
+                              [], [], data_file_name="draft-summary.js"),
+                         note(css_id, "css", "code", "text/css",
+                              [], [], data_file_name="draft-summary.css"),
+                     ], data_file_name="draft-summary.html", dir_file_name="template"),
+                 ], dir_file_name="drafts"),
         ],
         dir_file_name="Draft Summary", is_expanded=True,
     )
-    archive("draft-summary-plugin.zip", container,
-            {"Draft Summary/draft-summary.html": read("draft-summary", "draft-summary.html")})
+    archive(
+        "draft-summary-plugin.zip",
+        container,
+        dirs=[
+            "Draft Summary/",
+            "Draft Summary/drafts/",
+            "Draft Summary/drafts/template/",
+        ],
+        files={
+            "Draft Summary/drafts/draft-summary.html": read("draft-summary", "draft-summary.html"),
+            "Draft Summary/drafts/template/draft-summary.js": read("draft-summary", "draft-summary.js"),
+            "Draft Summary/drafts/template/draft-summary.css": read("draft-summary", "draft-summary.css"),
+        },
+    )
 
 
 if __name__ == "__main__":

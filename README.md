@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | **内联标签 Inline Tags** | 正文里 `#标签` 变成胶囊，点开看相关笔记，标签真存进 HTML | `#run=frontendStartup` 脚本 | 可用，已实测 |
 | **草稿 Draft** | 右侧栏一个随手记草稿的输入框，内容存进当前笔记的标签 | `#widget` 组件 | 可用 |
-| **草稿汇总 Draft Summary** | 把所有带草稿的笔记收成卡片墙 | `~renderNote` 渲染笔记 | **WIP：界面已成型，数据脚本未接** |
+| **草稿汇总 Draft Summary** | 把所有带草稿的笔记收成卡片墙 | `~renderNote` 渲染笔记 + 模板下的 `js` / `css` 子笔记 | 可用，已实测 |
 
 导入包在 [`dist/`](dist/)，源码在 [`src/`](src/)。
 
@@ -50,28 +50,29 @@ downcast 写 `span[data-tag]`、upcast 读回来，两段转换器都走公开 A
 
 注意：内容塞进标签值里，适合短草稿；很长的内容建议用子笔记。
 
-## 草稿汇总 Draft Summary（WIP）
+## 草稿汇总 Draft Summary
 
-一个渲染笔记 `~renderNote` 指向同目录的 `draft-summary.html`，界面是卡片墙：
-标题、草稿数、刷新按钮、空状态、错误状态都写好了。
+一个渲染笔记把所有带 `#scratchpadContent` 标签的笔记收成卡片墙：标题、草稿摘要、相对时间、
+草稿总数都没问题，点卡片跳到对应笔记，右上角可以手动刷新（`entitiesReloaded` 也会自动刷新）。
 
-**但目前 HTML 里还没有数据加载脚本**，所以打开只会停在「正在搜索草稿…」。
-接上的思路（欢迎 PR，或等作者补）：
+它是 Trilium 的 **render note 模板**写法，一共四条笔记，层级不能拆：
 
-```js
-const rows = await api.runOnBackend(() =>
-    api.getNotesWithLabel("scratchpadContent").map(n => ({
-        noteId: n.noteId,
-        title: n.title,
-        value: n.getLabel("scratchpadContent").value,
-        dateModified: n.utcDateModified,
-    })));
+```
+Draft Summary/                 # 容器（导入时建的目录）
+Draft Summary/drafts/          # 草稿汇总  ← type=render，relation: renderNote → html 笔记
+Draft Summary/drafts/draft-summary.html   # 模板 HTML（type=code, text/html）
+Draft Summary/drafts/template/            # 模板的目录
+Draft Summary/drafts/template/draft-summary.js   # 标题就是 js
+Draft Summary/drafts/template/draft-summary.css  # 标题就是 css
 ```
 
-再按现有 `.drafts-card` 结构渲染进 `api.$container`。
+Trilium 渲染笔记的约定：`~renderNote` 关系指向模板笔记，模板笔记下**标题为 `js` / `css` 的子笔记**
+会自动注入。所以这三个文件不能拍平成兄弟节点——拍平了 HTML 会渲染，但脚本不跑，界面会一直停在
+「正在搜索草稿…」。
 
-如果导入后渲染笔记是空白的，检查 `~renderNote` 关系是否指向了 `draft-summary.html` 那条代码笔记；
-导入器重新生成笔记 id，个别版本可能不会自动改关系值。
+导入时 Trilium 会重新生成 noteId，同时把 `renderNote` 关系的值重映射到新的 html 笔记 id
+（`zip.ts` 里的 `noteIdMap` / `mapArchiveNoteId`），所以不需要手动连关系。
+万一界面空白，检查那条渲染笔记的 `~renderNote` 是否指向 `html` 笔记。
 
 ## 兼容性
 
